@@ -136,6 +136,13 @@ namespace NzbDrone.Core.Download
                     }
                     else
                     {
+                        // v2 aligns every file to a piece boundary, so a data file that does not
+                        // end on one needs a pad file before the next data file.
+                        if (unpadded != null && unpadded.Value % pieceLength != 0)
+                        {
+                            return false;
+                        }
+
                         v1Files.Add((string.Join("/", path.Select(p => ((BEncodedString)p).Text)), length.Number));
                         unpadded = length.Number;
                     }

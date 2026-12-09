@@ -12,6 +12,8 @@ namespace NzbDrone.Core.Test.Download
     // hybrid_tail_padding: default hybrid v1+v2, libtorrent pads the last file as well.
     // v1_only: the same files with the v1_only flag.
     // hybrid_broken_v1: hybrid_tail_padding with one v1 piece hash removed (libtorrent rejects it).
+    // hybrid_missing_pad: hybrid_tail_padding without the pad after the first file, piece count
+    // adjusted to match (libtorrent rejects it: v1 and v2 file metadata do not match).
     [TestFixture]
     public class TorrentFileLoaderFixture : TestBase
     {
@@ -47,6 +49,12 @@ namespace NzbDrone.Core.Test.Download
         public void should_reject_hybrid_torrent_with_invalid_v1_part()
         {
             Assert.Throws<MonoTorrent.TorrentException>(() => TorrentFileLoader.Load(ReadTorrent("hybrid_broken_v1")));
+        }
+
+        [Test]
+        public void should_reject_hybrid_torrent_without_padding_between_files()
+        {
+            Assert.Catch<Exception>(() => TorrentFileLoader.Load(ReadTorrent("hybrid_missing_pad")));
         }
 
         [Test]
