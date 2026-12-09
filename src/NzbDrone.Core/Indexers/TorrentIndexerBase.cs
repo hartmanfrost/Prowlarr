@@ -1,8 +1,8 @@
 using System;
 using System.Text;
-using MonoTorrent;
 using NLog;
 using NzbDrone.Core.Configuration;
+using NzbDrone.Core.Download;
 using NzbDrone.Core.Messaging.Events;
 
 namespace NzbDrone.Core.Indexers
@@ -21,7 +21,7 @@ namespace NzbDrone.Core.Indexers
         {
             try
             {
-                Torrent.Load(fileData);
+                TorrentFileLoader.Load(fileData);
             }
             catch (Exception ex)
             {

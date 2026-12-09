@@ -1,5 +1,3 @@
-using MonoTorrent;
-
 namespace NzbDrone.Core.Download
 {
     public interface ITorrentFileInfoReader
@@ -11,7 +9,7 @@ namespace NzbDrone.Core.Download
     {
         public string GetHashFromTorrentFile(byte[] fileContents)
         {
-            return Torrent.Load(fileContents).InfoHashes.V1OrV2.ToHex();
+            return TorrentFileLoader.Load(fileContents).V1OrV2.ToHex();
         }
     }
 }
