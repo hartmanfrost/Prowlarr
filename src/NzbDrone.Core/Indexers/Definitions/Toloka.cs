@@ -566,10 +566,34 @@ namespace NzbDrone.Core.Indexers.Definitions
 
         private readonly Regex _strandedTokenRegex = new(@"^[^a-zA-Z\[\(]*(\((?:S|E)[^)]+\))\s*/\s*", RegexOptions.Compiled);
 
+        // Toloka writes "N з M" ("серії 10 з 12", "Сезон 3, серії 10 з 12", "Episodes 7 of 12") for the N episodes
+        // that are inside the torrent right now of a season that has M. Uploaders keep one torrent per season and add
+        // the new episodes to it, so the torrent holds 1..N, not only the Nth. Checked against the file lists of ~35
+        // such releases (Amanogawa, DaliBudeDub, Okashi, rokiroki, ...): every one held exactly N episodes, including
+        // the singular "Серія 2 з 12". A single episode is written without "з M" ("Серія 90", "Сезон 3, серія 10").
+        // The season-less form is "(E10 of 12)"; it becomes a range once the season is known.
+        private static readonly Regex SeasonlessProgressRegex = new(@"\(\s*E(\d+)\s+of\s+(\d+|X+|\?+)\s*\)", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+        // OVA/ONA/specials are not season 1 in Sonarr, so an assumed season must never be put on them.
+        private static readonly Regex SpecialsMarkerRegex = new(@"(?<!\p{L})(?:OVA|OAD|ONA|Specials?|ОВА|ОАД|ОНА|Спец\w*)(?!\p{L})", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+        // The year of the release ends the series name: "Name (2026) WEB-DL ...".
+        private static readonly Regex ReleaseYearRegex = new(@"\((?:19|20)\d{2}(?:-(?:19|20)\d{2})?\)", RegexOptions.Compiled);
+
+        // The only season/episode tokens that are safe to move: "(S1)", "(S02E05)", "(S01E01-10)".
+        private static readonly Regex SimpleSeasonTokenRegex = new(@"\(S(?<s>\d+)(?:E(?<first>\d+)(?:-(?<last>\d+))?)?\)", RegexOptions.Compiled);
+        private static readonly Regex AnySeasonTokenRegex = new(@"\(\s*S\d[^)]*\)", RegexOptions.Compiled);
+
+        // "(S01E01-03 + )": the "+ specials" of a Cyrillic title with the letters stripped. It stops Sonarr reading the range.
+        private static readonly Regex DanglingPlusRegex = new(@"\((S\d+E\d+(?:-\d+)?)\s*\+\s*\)", RegexOptions.Compiled);
+
         public string Parse(string title, ICollection<IndexerCategory> categories, bool stripCyrillicLetters = true)
         {
             // https://www.fileformat.info/info/unicode/category/Pd/list.htm
             title = Regex.Replace(title, @"\p{Pd}", "-", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+            // Looked up before the Cyrillic letters are stripped: "ОВА" would be gone afterwards.
+            var isSpecials = SpecialsMarkerRegex.IsMatch(title);
 
             title = MixedScriptWordRegex.Replace(title, FixMixedScriptWord);
             title = _resolutionCyrillicPRegex.Replace(title, "$1p");
@@ -599,7 +623,9 @@ namespace NzbDrone.Core.Indexers.Definitions
                 title = _tvTitleEngEpisodeRegex.Replace(title, "E$1");
 
                 title = _tvTitleSeasonProgressRegex.Replace(title, m => FormatSeasonEpisodes(m.Groups[1].Value, "1", m.Groups[2].Value, m.Groups[3].Value));
-                title = _tvTitleEpisodeRangeOfRegex.Replace(title, m => FormatSeasonEpisodes(m.Groups[1].Value, m.Groups[2].Value, m.Groups[3].Success ? m.Groups[3].Value : m.Groups[2].Value, m.Groups[4].Value));
+                title = _tvTitleEpisodeRangeOfRegex.Replace(title, m => m.Groups[3].Success
+                    ? FormatSeasonEpisodes(m.Groups[1].Value, m.Groups[2].Value, m.Groups[3].Value, m.Groups[4].Value)
+                    : FormatSeasonEpisodes(m.Groups[1].Value, "1", m.Groups[2].Value, m.Groups[4].Value, wholeSeasonAsRange: true));
                 title = NormalizeBracketProgress(title);
             }
 
@@ -636,6 +662,11 @@ namespace NzbDrone.Core.Indexers.Definitions
             // replace multiple spaces with a single space
             title = Regex.Replace(title, @"\s+", " ");
 
+            if (IsAnyTvCategory(categories))
+            {
+                title = PlaceSeasonEpisodeToken(title, isSpecials);
+            }
+
             return title.Trim();
         }
 
@@ -651,6 +682,150 @@ namespace NzbDrone.Core.Indexers.Definitions
             var isDubGroup = BracketGroupRegex.Matches(title).Any(m => UkrainianDubGroups.Contains(m.Groups[1].Value.Trim()));
 
             return isDubGroup ? $"{title} Ukr" : title;
+        }
+
+        // Sonarr reads languages only in the part of the title after the series name and its season/episode token
+        // ("Name (2026) (S01E01-09) WEBRip 1080p Ukr/Jap" is Ukrainian, "Name (2026) WEBRip 1080p Ukr/Jap (S01E01-09)"
+        // is Unknown). The tokens of the Cyrillic half end up at the end of the title, so this moves them in front of
+        // the quality and languages, and turns the season-less "(E10 of 12)" into a range of the episodes that are in
+        // the torrent. Titles it does not fully understand are returned as they were.
+        //
+        // The year keeps its place relative to the token. Sonarr takes everything before the token as the series
+        // title, so "Hunter x Hunter (1999) (S01E01-07)" finds the library series "Hunter x Hunter (1999)" and
+        // "Hunter x Hunter (S01E01-07) (1999)" finds none: a token that stood after the year goes right after it, a
+        // token that stood in front of it ("Name (S1) (2026)") stays there.
+        private static string PlaceSeasonEpisodeToken(string title, bool isSpecials)
+        {
+            if (!ReleaseYearRegex.IsMatch(title))
+            {
+                return title;
+            }
+
+            title = DanglingPlusRegex.Replace(title, "($1)");
+
+            var tokens = SimpleSeasonTokenRegex.Matches(title);
+
+            // "(S1-3)", "(S1, Part 2)", "(S1 + Specials)": several seasons or parts, nothing safe to move.
+            if (AnySeasonTokenRegex.Matches(title).Count != tokens.Count)
+            {
+                return title;
+            }
+
+            var seasons = tokens.Select(m => int.Parse(m.Groups["s"].Value).ToString()).Distinct().ToList();
+            if (seasons.Count > 1)
+            {
+                return title;
+            }
+
+            if (SeasonlessProgressRegex.IsMatch(title))
+            {
+                if (isSpecials)
+                {
+                    return title;
+                }
+
+                var season = seasons.Count == 1 ? seasons[0] : "1";
+                title = SeasonlessProgressRegex.Replace(title, m => $"({FormatSeasonEpisodes(season, "1", m.Groups[1].Value, m.Groups[2].Value, wholeSeasonAsRange: true)})");
+                tokens = SimpleSeasonTokenRegex.Matches(title);
+            }
+
+            var anchor = ReleaseYearRegex.Match(title);
+            if (tokens.Count == 0 || !anchor.Success)
+            {
+                return title;
+            }
+
+            var best = ChooseSeasonEpisodeToken(tokens);
+            if (best == null)
+            {
+                return title;
+            }
+
+            var builder = new StringBuilder();
+            var position = 0;
+            var placed = false;
+            foreach (Match token in tokens)
+            {
+                builder.Append(title, position, token.Index - position);
+                position = token.Index + token.Length;
+
+                if (!placed && token.Index < anchor.Index)
+                {
+                    builder.Append(best);
+                    placed = true;
+                }
+            }
+
+            builder.Append(title, position, title.Length - position);
+            var result = builder.ToString();
+
+            // A title that is nothing but a year and a token has no series name for Sonarr to look up.
+            var resultAnchor = ReleaseYearRegex.Match(result);
+            if (!result.Substring(0, resultAnchor.Index).Any(c => c is >= 'A' and <= 'Z' or >= 'a' and <= 'z'))
+            {
+                return title;
+            }
+
+            if (!placed)
+            {
+                result = result.Insert(resultAnchor.Index + resultAnchor.Length, $" {best}");
+            }
+
+            return Regex.Replace(result, @"\s+", " ").Trim();
+        }
+
+        // The most informative token: the one whose episodes contain those of every other token ("(S01E01-10)" over
+        // "(S1)" and over the "(S1E2)" that the English half of the title gave). Null when two tokens disagree.
+        // Ranges are written with two digits, "(S1E1-8)" reads as the first episode only.
+        private static string ChooseSeasonEpisodeToken(MatchCollection tokens)
+        {
+            Match best = null;
+            int bestFirst = 0, bestLast = 0;
+
+            foreach (Match token in tokens)
+            {
+                if (!token.Groups["first"].Success)
+                {
+                    continue;
+                }
+
+                var first = int.Parse(token.Groups["first"].Value);
+                var last = token.Groups["last"].Success ? int.Parse(token.Groups["last"].Value) : first;
+                if (best == null || (first <= bestFirst && last >= bestLast))
+                {
+                    best = token;
+                    bestFirst = first;
+                    bestLast = last;
+                }
+            }
+
+            if (best == null)
+            {
+                return tokens[0].Value;
+            }
+
+            foreach (Match token in tokens)
+            {
+                if (!token.Groups["first"].Success)
+                {
+                    continue;
+                }
+
+                var first = int.Parse(token.Groups["first"].Value);
+                var last = token.Groups["last"].Success ? int.Parse(token.Groups["last"].Value) : first;
+                if (first < bestFirst || last > bestLast)
+                {
+                    return null;
+                }
+            }
+
+            // A single episode is read as written.
+            if (bestLast == bestFirst)
+            {
+                return best.Value;
+            }
+
+            return $"(S{int.Parse(best.Groups["s"].Value):00}E{bestFirst:00}-{bestLast:00})";
         }
 
         private static string FixMixedScriptWord(Match match)
@@ -687,13 +862,16 @@ namespace NzbDrone.Core.Indexers.Definitions
         }
 
         // "S2", episodes first-last of total: a complete season has no episode token, a partial one is a two-digit range.
-        private static string FormatSeasonEpisodes(string season, string first, string last, string total)
+        // The bare "(S1)" is only read as a season next to a plain name: after "Black Jack 21" or before "(2012-2013)"
+        // Sonarr takes the number for an absolute episode. A torrent that holds every episode of the season is the
+        // range 1-total instead where "N з M" counted the episodes in it, which Sonarr reads in any title.
+        private static string FormatSeasonEpisodes(string season, string first, string last, string total, bool wholeSeasonAsRange = false)
         {
             var seasonNumber = int.Parse(season);
             var firstNumber = int.Parse(first);
             var lastNumber = int.Parse(last);
 
-            if (firstNumber == 1 && int.TryParse(total, out var totalNumber) && lastNumber >= totalNumber)
+            if (!wholeSeasonAsRange && firstNumber == 1 && int.TryParse(total, out var totalNumber) && lastNumber >= totalNumber)
             {
                 return $"S{seasonNumber}";
             }
