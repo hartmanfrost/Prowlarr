@@ -90,6 +90,38 @@ namespace NzbDrone.Core.Test.IndexerTests.RuTrackerTests
                 .Should().Be(expected);
         }
 
+        // A web release ("[ONA]") is a season like a "[TV]" one: without a "(ТВ-N)" token its count-only topic ("[12 из 12]") came
+        // out as "E12 of 12", which Sonarr reads as the single episode 12 of an unknown series. The season comes from the
+        // "(ONA-N)" token, a latin name that states it, or is the first one.
+        [TestCase("Ночь дурака / Fool Night [ONA] [12 из 12] [RUS(int), JAP+Sub] [2026, фантастика, сэйнэн, драма, WEB-DL] [1080p]", "Fool Night (S1) [ONA] [RUS(int), JAP] [2026, WEB-DL] [1080p]")]
+        [TestCase("Ночь дурака / Fool Night [ONA] [01-05 из 12] [RUS(int), JAP+Sub] [2026, фантастика, сэйнэн, драма, WEB-DL] [1080p]", "Fool Night (S01E01-05) [ONA] [RUS(int), JAP] [2026, WEB-DL] [1080p]")]
+        [TestCase("Герб демонов / Demons' Crest / Devils' Crest [ONA] [01-06 из XX] [RUS(int), JAP+Sub] [2026, экшен, приключения, фэнтези, WEB-DL] [1080p]", "Demons' Crest (S01E01-06) / Devils' Crest [ONA] [RUS(int), JAP] [2026, WEB-DL] [1080p]")]
+        [TestCase("Первородный грех Такопи / Takopii no Genzai / Takopi's Original Sin (Ино Синъя) [ONA] [6 из 6] [RUS(ext), JAP+Sub] [2025, триллер, драма, фантастика, BDRip] [1080p]", "Takopii no Genzai (S1) / Takopi's Original Sin [ONA] [RUS(ext), JAP] [2025, BDRip] [1080p]")]
+        [TestCase("Страна песков / Sand Land: The Series [ONA] [1-6 из 13] [JAP+Sub] [2024, фэнтези, приключения, экшн, WEB-DL] [1080p]", "Sand Land: The Series (S01E01-06) [ONA] [JAP] [2024, WEB-DL] [1080p]")]
+        [TestCase("Киберпанк: Бегущие по краю (ONA-2) / Cyberpunk: Edgerunners II [ONA] [10 из 10] [RUS(int), ENG, JAP+Sub] [2026, Фантастика, Экшен, WEB-DL] [1080p]", "Cyberpunk: Edgerunners II (S2) [ONA] [RUS(int), ENG, JAP] [2026, WEB-DL] [1080p]")]
+        [TestCase("Агрессивная Рэцуко (ONA-4) / Aggressive Retsuko 4th Season / Aggretsuko [ONA] [10 из 10] [RUS(ext), ENG, JAP+Sub] [2021, повседневность, комедия, WEB-DL] [1080p]", "Aggressive Retsuko 4th Season (S4) / Aggretsuko [ONA] [RUS(ext), ENG, JAP] [2021, WEB-DL] [1080p]")]
+        [TestCase("Повесть о конце света 3 / Shuumatsu no Walkure III / Shuumatsu no Walküre III / Record of Ragnarok III [ONA] [15 из 15] [ENG, JAP+Sub] [2025, сэйнэн, экшен, драма, фэнтези, WEB-DL] [1080p]", "Shuumatsu no Walkure III (S3) / Shuumatsu no Walküre III / Record of Ragnarok III [ONA] [ENG, JAP] [2025, WEB-DL] [1080p]")]
+        [TestCase("Catman Series III / Catman Series III [ONA+Special] [6+1 из 6+1] [Хардсаб] [JAP+Sub] [2008, приключения, WEBRip]", "Catman Series III (S3) / Catman Series III [ONA+SP] [JAP] [2008, WEBRip]")]
+        [TestCase("Дотянуться до тебя (ТВ-3) / Kimi ni Todoke 3rd Season / From Me to You Season 3 / Достучаться до тебя 3 [ONA+Special] [5+1 из 5+1] [ENG, JAP+Sub] & [5+0 из 5+1] [RUS(int)] [2024, романтика, повседневность, WEB-DL] [1080p]", "Kimi ni Todoke 3rd Season (S3) / From Me to You Season 3 [ONA+SP] [ENG, JAP] & [RUS(int)] [2024, WEB-DL] [1080p]")]
+        public void should_make_ona_anime_topics_mappable_like_tv_ones(string title, string expected)
+        {
+            _titleParser.Parse(title, AnimeCategories, stripCyrillicLetters: true, addRussianToTitle: true)
+                .Should().Be(expected);
+        }
+
+        // Sequel markers that carry no season number, split cours and topics without an episode count get no season, as with
+        // "[TV]" topics. "[OVA]" topics are covered by should_keep_episode_count_for_anime_without_season_token.
+        [TestCase("Выдающиеся звери: Финал (ТВ-3, часть 2) / Beastars Final Season Part 2 (Мацуми Синъити) [ONA] [12 из 12] [RUS(int), JAP+Sub] [2026, сёнэн, драма, триллер, WEB-DL] [1080p]", "Beastars Final Season Part 2 [ONA] E12 of 12 [RUS(int), JAP] [2026, WEB-DL] [1080p]")]
+        [TestCase("Тигр и кролик (ТВ-2, часть 2) / Tiger & Bunny 2 Part 2 / Taibani 2 [ONA] [12 из 12] [ENG, JAP+Sub] [2022, экшен, комедия, детектив, суперсила, WEBRip] [1080p]", "Tiger & Bunny 2 Part 2 / Taibani 2 [ONA] E12 of 12 [ENG, JAP] [2022, WEBRip] [1080p]")]
+        [TestCase("Цикл историй: Межсезонье и сезон монстров / Monogatari Series: Off & Monster Season [ONA+Special] [14+1 из 14+1] [RUS(int), JAP+Sub] [2024, сверхъестественное, мистика, комедия, приключения, BDRip] [1080p]", "Monogatari Series: Off & Monster Season [ONA+Special] E14+1 of 14+1 [RUS(int), JAP] [2024, BDRip] [1080p]")]
+        [TestCase("Легенда о героях Галактики: Новый тезис. Стратегия / Ginga Eiyuu Densetsu: Die Neue These - Sakubou / Legend of the Galactic Heroes: Die Neue These - Intrigue / Новый тезис. Интрига [ONA] [12 из 12] [RUS(int), JAP+Sub] [2022, Военное, Драма, Космос, BDRip] [1080p]", "Ginga Eiyuu Densetsu: Die Neue These - Sakubou / Legend of the Galactic Heroes: Die Neue These - Intrigue [ONA] E12 of 12 [RUS(int), JAP] [2022, BDRip] [1080p]")]
+        [TestCase("Доверие / Trust [ONA] [JAP+Sub] [2025, приключения, WEB-DL] [1080p]", "Trust [ONA] [JAP] [2025, WEB-DL] [1080p]")]
+        public void should_keep_episode_count_of_ona_topics_without_known_season(string title, string expected)
+        {
+            _titleParser.Parse(title, AnimeCategories, stripCyrillicLetters: true, addRussianToTitle: true)
+                .Should().Be(expected);
+        }
+
         [TestCase("Некий ITEM тёмной стороны / Toaru Anbu no ITEM / A Certain Dark ITEM [TV] [JAP] [2026, экшен, WEB-DL] [1080p]", "Toaru Anbu no ITEM / A Certain Dark ITEM [TV] [JAP] [2026, WEB-DL] [1080p]")]
         [TestCase("Стальная тревога! IV / Fullmetal Panic! Invisible Victory [TV] [JAP] [2018, BDRip]", "Fullmetal Panic! Invisible Victory [TV] [JAP] [2018, BDRip]")]
         [TestCase("Полное погружение: Что, если лучшая RPG с полным погружением будет хуже реальности? / Kyuukyoku Shinka shita Full Dive RPG ga Genjitsu yori mo Kusoge Dattara [TV] [RUS(int), JAP] [2021, WEBRip] [1080p]", "Kyuukyoku Shinka shita Full Dive RPG ga Genjitsu yori mo Kusoge Dattara [TV] [RUS(int), JAP] [2021, WEBRip] [1080p]")]

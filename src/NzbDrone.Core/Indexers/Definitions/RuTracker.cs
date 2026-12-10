@@ -1766,14 +1766,20 @@ namespace NzbDrone.Core.Indexers.Definitions
         private readonly Regex _tvTitleRusSeasonRegex = new(@"Сезон\s*[:]*\s+(\d+(?:-\d+)?)", RegexOptions.Compiled | RegexOptions.IgnoreCase);
         private readonly Regex _tvTitleRusEpisodeOfRegex = new(@"(?:Серии|Эпизод|Выпуски)+\s*[:]*\s+(\d+(?:-\d+)?)\s*из\s*([\w?])", RegexOptions.Compiled | RegexOptions.IgnoreCase);
         private readonly Regex _tvTitleRusEpisodeRegex = new(@"(?:Серии|Эпизод|Выпуски)+\s*[:]*\s+(\d+(?:-\d+)?)", RegexOptions.Compiled | RegexOptions.IgnoreCase);
-        private readonly Regex _tvTitleRusSeasonAnimeRegex = new(@"ТВ[-]*(?:(\d+))", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+        // "(ТВ-3)" and, for web releases, "(ONA-4)" carry the season number of an anime topic; "ONA-" is only read right after
+        // an opening bracket so that the type tag "[ONA]" and "[ONA+Special]" are never touched.
+        private readonly Regex _tvTitleRusSeasonAnimeRegex = new(@"(?:ТВ[-]*|(?<=[\(\[])ONA-)(\d+)", RegexOptions.Compiled | RegexOptions.IgnoreCase);
         private readonly Regex _tvTitleRusEpisodeAnimeOfRegex = new(@"\[(\d+(\+\d+)?)\s+из\s+(\d+(\+\d+)?)\]", RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
         // "[12 из 12]", "[12+6 из 12+6]", "[01-08 из 12]", "[08 из XX]": aired / total episodes of an anime season;
         // "+N" bonus counts (specials, OVA) are ignored, "XX" marks an unknown total (ongoing)
         private readonly Regex _tvTitleAnimeEpisodeCountRegex = new(@"\[(?:(?<from>\d+)-)?(?<aired>\d+)(?:\+\d+)*\s+из\s+(?<total>\d+|XX)(?:\+\d+)*\]", RegexOptions.Compiled | RegexOptions.IgnoreCase);
         private readonly Regex _tvTitleAnimeSeasonTokenRegex = new(@"(?<=[\(\[])S(?<season>\d+)(?=[\)\]])", RegexOptions.Compiled);
-        private readonly Regex _tvTitleAnimeSpecialTagRegex = new(@"\[TV\b[^\]]*\]", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+        // The type tag of a series topic: "[TV]", "[TV+Special]", "[ONA]", "[ONA+Special]". "[OVA]", "[Movie]" and "[Special]" topics
+        // are not seasons and are left out.
+        private readonly Regex _tvTitleAnimeSeriesTagRegex = new(@"\[(?:TV|ONA)\b[^\]]*\]", RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
         // "(S3) / High School DxD Born / ..." is left behind once the russian title in front of the season token is stripped.
         // A russian subtitle after the token leaves its punctuation behind ("Сэкирэй (ТВ-2): Честная битва / ..." becomes
@@ -2072,10 +2078,10 @@ namespace NzbDrone.Core.Indexers.Definitions
         // ("Mushoku Tensei III: ...", "... Jobless Reincarnation Season 3", "... 2nd Season"). The season token is added behind
         // the first name so that the season handling below treats it like any other season. A sequel marker that carries no
         // season number ("The Second Raid", "Invisible Victory", "Part 2") leaves the title alone, there is no telling which
-        // season it is.
+        // season it is. "[TV]" and "[ONA]" topics are treated alike, a web release is a season like any other.
         private string AddImplicitSeason(string title)
         {
-            if (!_tvTitleAnimeSpecialTagRegex.IsMatch(title) ||
+            if (!_tvTitleAnimeSeriesTagRegex.IsMatch(title) ||
                 !_tvTitleAnimeEpisodeCountRegex.IsMatch(title) ||
                 _tvTitleAnimeSeasonTokenRegex.IsMatch(title))
             {
@@ -2191,7 +2197,7 @@ namespace NzbDrone.Core.Indexers.Definitions
             var complete = from == 1 && int.TryParse(count.Groups["total"].Value, out var total) && aired >= total;
 
             title = _tvTitleAnimeEpisodeCountRegex.Replace(title, string.Empty);
-            title = _tvTitleAnimeSpecialTagRegex.Replace(title, m => Regex.Replace(m.Value, @"\bSpecials?\b", "SP", RegexOptions.IgnoreCase));
+            title = _tvTitleAnimeSeriesTagRegex.Replace(title, m => Regex.Replace(m.Value, @"\bSpecials?\b", "SP", RegexOptions.IgnoreCase));
 
             if (!complete)
             {
